@@ -4,8 +4,9 @@
 -- Ejecutar una vez en el SQL Editor de Supabase sobre un proyecto nuevo.
 --
 -- Convenciones:
---   * SOL se guarda en lamports (1 SOL = 1_000_000_000 lamports) -> columnas *_lamports.
---   * USDC se guarda en micro-USDC (1 USDC = 1_000_000)            -> columnas *_usdc.
+--   * Nombres de tablas, columnas y estados según pacta-backend/agents.md.
+--   * SOL en lamports (1 SOL = 1_000_000_000): monto, abonado, total, saldo_lamports.
+--   * USDC en micro-USDC (1 USDC = 1_000_000): saldo_usdc, total_usdc.
 --   * Precios de SOL en USD con numeric(20, 8). Nunca float.
 --   * RLS activado sin políticas: solo el backend (service_role) lee y escribe.
 -- =============================================================================
@@ -19,30 +20,34 @@ do $$ begin create type tipo_meta         as enum ('personal', 'grupal');       
 do $$ begin create type estado_meta       as enum ('activo', 'suspendido', 'completado', 'cancelado');       exception when duplicate_object then null; end $$;
 do $$ begin create type estado_miembro    as enum ('activo', 'salio', 'expulsado');                          exception when duplicate_object then null; end $$;
 do $$ begin create type estado_pago       as enum ('procesando', 'completada', 'error');                     exception when duplicate_object then null; end $$;
-do $$ begin create type motivo_extraccion as enum ('meta_completa', 'cancelacion', 'retiro_miembro');        exception when duplicate_object then null; end $$;
+do $$ begin create type motivo_extraccion as enum ('meta completa', 'cancelacion', 'retiro de un miembro');exception when duplicate_object then null; end $$;
 do $$ begin create type estado_extraccion as enum ('pendiente', 'aprobada', 'rechazada', 'ejecutada', 'error'); exception when duplicate_object then null; end $$;
 do $$ begin create type estado_deposito   as enum ('pendiente', 'procesando', 'completado', 'error');        exception when duplicate_object then null; end $$;
-do $$ begin create type voto_cuorum       as enum ('aprobado', 'abstencion', 'no_voto', 'negativo');         exception when duplicate_object then null; end $$;
+do $$ begin create type voto_cuorum       as enum ('aprobado', 'abstencion', 'no voto', 'negativo');         exception when duplicate_object then null; end $$;
 do $$ begin create type activo_resguardo  as enum ('SOL', 'USDC');                                           exception when duplicate_object then null; end $$;
 do $$ begin create type evento_escudo     as enum ('SOL_A_USDC', 'USDC_A_SOL');                              exception when duplicate_object then null; end $$;
 do $$ begin create type origen_precio     as enum ('pyth', 'coingecko', 'manual');                           exception when duplicate_object then null; end $$;
 
 -- -----------------------------------------------------------------------------
 -- usuario: identidad vinculada a una wallet única (Art. 1.1).
--- La contraseña no se guarda acá: el login lo maneja Supabase Auth (auth_id).
+--   contraseña              solo el hash (bcrypt/argon2); nunca texto plano.
+--   wallet_verificada_en    cuándo firmó la prueba de propiedad de la wallet.
+--   terminos_aceptados_en   aceptación de Bases y Condiciones en el alta (Art. 2.1).
 -- -----------------------------------------------------------------------------
 create table if not exists usuario (
-    id_usuario            uuid primary key default gen_random_uuid(),
-    auth_id               uuid unique references auth.users (id) on delete set null,
-    nombre_usuario        text not null unique,
-    wallet                text not null unique check (char_length(wallet) between 32 and 44),
-    wallet_verificada_en  timestamptz,
-    hora_fecha_registro   timestamptz not null default now()
+    id_usuario             uuid primary key default gen_random_uuid(),
+    nombre_usuario         text not null unique,
+    contraseña             text not null,
+    wallet                 text not null unique check (char_length(wallet) between 32 and 44),
+    wallet_verificada_en   timestamptz,
+    terminos_aceptados_en  timestamptz,
+    hora_fecha_registro    timestamptz not null default now()
 );
 
 -- -----------------------------------------------------------------------------
 -- meta: objetivo de ahorro personal o grupal + estado del Escudo.
---   abonado_lamports    total histórico aportado (no baja con conversiones).
+--   monto               objetivo de ahorro.
+--   abonado             total histórico aportado (no baja con conversiones).
 --   saldo_lamports      SOL resguardado hoy para la meta.
 --   saldo_usdc          USDC resguardado hoy para la meta.
 --   activo_actual       moneda en la que está el resguardo.
@@ -56,8 +61,8 @@ create table if not exists meta (
     nombre_meta              text not null,
     descripcion              text,
     tipo                     tipo_meta not null,
-    monto_objetivo_lamports  bigint not null check (monto_objetivo_lamports > 0),
-    abonado_lamports         bigint not null default 0 check (abonado_lamports >= 0),
+    monto                    bigint not null check (monto > 0),
+    abonado                  bigint not null default 0 check (abonado >= 0),
     saldo_lamports           bigint not null default 0 check (saldo_lamports >= 0),
     saldo_usdc               bigint not null default 0 check (saldo_usdc >= 0),
     activo_actual            activo_resguardo not null default 'SOL',
@@ -78,7 +83,6 @@ create table if not exists meta_usuario (
     hora_fecha_ingreso   timestamptz not null default now(),
     hora_fecha_salida    timestamptz,
     estado               estado_miembro not null default 'activo',
-    aportado_lamports    bigint not null default 0 check (aportado_lamports >= 0),
     primary key (id_meta, id_usuario)
 );
 
@@ -90,7 +94,7 @@ create table if not exists pago (
     id_pago             uuid primary key default gen_random_uuid(),
     id_meta             uuid not null,
     id_usuario          uuid not null,
-    monto_lamports      bigint not null check (monto_lamports > 0),
+    monto               bigint not null check (monto > 0),
     precio_sol_aporte   numeric(20, 8) check (precio_sol_aporte > 0),
     hash_transaccion    text not null unique,
     hora_fecha          timestamptz not null default now(),
@@ -109,7 +113,7 @@ create table if not exists extraccion (
     id_solicitante      uuid not null references usuario (id_usuario),
     motivo              motivo_extraccion not null,
     descripcion         text,
-    total_lamports      bigint not null default 0 check (total_lamports >= 0),
+    total               bigint not null default 0 check (total >= 0),
     total_usdc          bigint not null default 0 check (total_usdc >= 0),
     comision_lamports   bigint not null default 0 check (comision_lamports >= 0),
     comision_usdc       bigint not null default 0 check (comision_usdc >= 0),
@@ -139,7 +143,8 @@ create table if not exists deposito (
 
 -- -----------------------------------------------------------------------------
 -- cuorum: voto de cada miembro con su comprobante de no repudio (Art. 2.2).
--- no_repudio_mensaje es el texto exacto que firmó la wallet del usuario.
+--   no_repudio       firma ed25519 de la wallet del usuario.
+--   mensaje_firmado  texto exacto que se firmó (necesario para volver a verificarla).
 -- -----------------------------------------------------------------------------
 create table if not exists cuorum (
     id_cuorum            uuid primary key default gen_random_uuid(),
@@ -148,11 +153,11 @@ create table if not exists cuorum (
     id_usuario           uuid not null references usuario (id_usuario),
     motivo               motivo_extraccion not null,
     estado               voto_cuorum not null,
-    no_repudio_mensaje   text,
-    no_repudio_firma     text,
+    no_repudio           text,
+    mensaje_firmado      text,
     hora_fecha           timestamptz not null default now(),
     unique (id_extraccion, id_usuario),
-    check (estado = 'no_voto' or (no_repudio_mensaje is not null and no_repudio_firma is not null))
+    check (estado = 'no voto' or (no_repudio is not null and mensaje_firmado is not null))
 );
 
 -- -----------------------------------------------------------------------------
@@ -217,7 +222,7 @@ create trigger trg_meta_creador after insert on meta
 -- -----------------------------------------------------------------------------
 create or replace function acreditar_pago(
     p_id_pago            uuid,
-    p_monto_lamports     bigint,
+    p_monto              bigint,
     p_precio_sol_aporte  numeric
 ) returns meta
 language plpgsql as $$
@@ -225,7 +230,7 @@ declare
     v_pago  pago;
     v_meta  meta;
 begin
-    if p_monto_lamports is null or p_monto_lamports <= 0 then
+    if p_monto is null or p_monto <= 0 then
         raise exception 'monto_invalido';
     end if;
 
@@ -237,22 +242,18 @@ begin
     if v_meta.estado <> 'activo' then raise exception 'meta_no_activa'; end if;
 
     update pago
-       set estado = 'completada', monto_lamports = p_monto_lamports,
+       set estado = 'completada', monto = p_monto,
            precio_sol_aporte = p_precio_sol_aporte, detalle_error = null
      where id_pago = p_id_pago;
 
-    update meta_usuario
-       set aportado_lamports = aportado_lamports + p_monto_lamports
-     where id_meta = v_pago.id_meta and id_usuario = v_pago.id_usuario;
-
     update meta
-       set abonado_lamports  = abonado_lamports + p_monto_lamports,
-           saldo_lamports    = saldo_lamports + p_monto_lamports,
+       set abonado           = abonado + p_monto,
+           saldo_lamports    = saldo_lamports + p_monto,
            precio_referencia = case
                when activo_actual = 'USDC' then precio_referencia
                when precio_referencia is null or saldo_lamports = 0 then p_precio_sol_aporte
-               else round((saldo_lamports * precio_referencia + p_monto_lamports * p_precio_sol_aporte)
-                          / (saldo_lamports + p_monto_lamports), 8)
+               else round((saldo_lamports * precio_referencia + p_monto * p_precio_sol_aporte)
+                          / (saldo_lamports + p_monto), 8)
            end
      where id_meta = v_pago.id_meta
     returning * into v_meta;
@@ -305,8 +306,8 @@ begin
         id_meta, tipo_evento, monto_original_sol, precio_sol_aporte, precio_conversion,
         origen_precio, estado_actual, monto_entrada, saldo_resultante
     ) values (
-        p_id_meta, p_tipo_evento, v_meta.abonado_lamports,
-        (select round(sum(monto_lamports * precio_sol_aporte) / nullif(sum(monto_lamports), 0), 8)
+        p_id_meta, p_tipo_evento, v_meta.abonado,
+        (select round(sum(monto * precio_sol_aporte) / nullif(sum(monto), 0), 8)
            from pago where id_meta = p_id_meta and estado = 'completada'),
         p_precio, p_origen, v_meta.activo_actual, v_entrada, p_monto_salida
     );
@@ -341,8 +342,8 @@ begin
         raise exception 'usuario_no_es_miembro_activo';
     end if;
 
-    insert into cuorum (id_meta, id_extraccion, id_usuario, motivo, estado, no_repudio_mensaje, no_repudio_firma)
-    values (v_ext.id_meta, p_id_extraccion, p_id_usuario, v_ext.motivo, p_estado, p_mensaje, p_firma);
+    insert into cuorum (id_meta, id_extraccion, id_usuario, motivo, estado, no_repudio, mensaje_firmado)
+    values (v_ext.id_meta, p_id_extraccion, p_id_usuario, v_ext.motivo, p_estado, p_firma, p_mensaje);
 
     update extraccion
        set cuorum_actual = cuorum_actual + (case when p_estado = 'aprobado' then 1 else 0 end),

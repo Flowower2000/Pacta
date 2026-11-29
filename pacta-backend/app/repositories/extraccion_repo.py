@@ -15,7 +15,7 @@ def crear_extraccion(
     id_solicitante: str,
     motivo: str,
     cuorum_necesario: int,
-    total_lamports: int = 0,
+    total: int = 0,
     total_usdc: int = 0,
     comision_lamports: int = 0,
     comision_usdc: int = 0,
@@ -27,7 +27,7 @@ def crear_extraccion(
         "motivo": motivo,
         "descripcion": descripcion,
         "cuorum_necesario": cuorum_necesario,
-        "total_lamports": total_lamports,
+        "total": total,
         "total_usdc": total_usdc,
         "comision_lamports": comision_lamports,
         "comision_usdc": comision_usdc,
@@ -63,9 +63,9 @@ def actualizar_estado_extraccion(
 
 
 def registrar_voto(id_extraccion: str, id_usuario: str, voto: str, mensaje: str, firma: str) -> dict:
-    """Guarda el voto firmado y recalcula el cuórum en una transacción.
-
-    La firma debe verificarse antes con solana_adapter.verificar_firma. Devuelve la extracción actualizada.
+    """Guarda el voto (firma en cuorum.no_repudio, mensaje en cuorum.mensaje_firmado) y recalcula
+    el cuórum en una transacción. La firma debe verificarse antes con SolanaAdapter.verificar_firma.
+    Devuelve la extracción actualizada.
     """
     parametros = {
         "p_id_extraccion": id_extraccion,
@@ -75,6 +75,18 @@ def registrar_voto(id_extraccion: str, id_usuario: str, voto: str, mensaje: str,
         "p_firma": firma,
     }
     return primera_fila(obtener_cliente().rpc("registrar_voto", parametros).execute())
+
+
+def actualizar_cuorum_necesario(id_extraccion: str, cuorum_necesario: int) -> Optional[dict]:
+    """Recalcula el cuórum requerido, p. ej. cuando un miembro sale del grupo (Art. 1.4)."""
+    respuesta = (
+        obtener_cliente()
+        .table(TABLA_EXTRACCION)
+        .update({"cuorum_necesario": cuorum_necesario})
+        .eq("id_extraccion", id_extraccion)
+        .execute()
+    )
+    return primera_fila(respuesta)
 
 
 def listar_votos(id_extraccion: str) -> list[dict]:

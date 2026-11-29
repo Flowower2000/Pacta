@@ -5,6 +5,8 @@
     con meta_repo.registrar_conversion_escudo.
   * Modo demo: se puede fijar un precio manual para forzar subidas o bajadas.
 
+Uso: obtener_jupiter_adapter().obtener_precio_sol()
+
 Variables de entorno:
     PYTH_HERMES_URL          por defecto https://hermes.pyth.network
     PYTH_API_KEY             opcional; se envía como "Authorization: Bearer <clave>"
@@ -18,6 +20,7 @@ import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import ROUND_FLOOR, Decimal
+from functools import lru_cache
 from typing import Optional
 
 import httpx
@@ -46,39 +49,62 @@ class CotizacionSol:
     obtenida_en: datetime
 
 
-_precio_manual: Optional[Decimal] = None
-_candado = threading.Lock()
+class JupiterAdapter:
+    """Precio de SOL y swap del Escudo. En el MVP el swap es simulado; la interfaz queda lista
+    para enchufar un swap real (Jupiter u otro) sin cambiar a quien lo usa.
+    """
+
+    def __init__(self):
+        self._precio_manual: Optional[Decimal] = None
+        self._candado = threading.Lock()
+
+    @staticmethod
+    def precio_manual_habilitado() -> bool:
+        return os.environ.get("PERMITIR_PRECIO_MANUAL", "").lower() == "true"
+
+    def fijar_precio_manual(self, precio_usd: Optional[Decimal]) -> None:
+        """Fija (o borra con None) el precio de SOL para la demo. Requiere PERMITIR_PRECIO_MANUAL=true."""
+        if not self.precio_manual_habilitado():
+            raise PrecioManualDeshabilitadoError("El precio manual está deshabilitado")
+        if precio_usd is not None and Decimal(precio_usd) <= 0:
+            raise ValueError("El precio debe ser mayor a 0")
+        with self._candado:
+            self._precio_manual = None if precio_usd is None else Decimal(precio_usd)
+
+    def obtener_precio_sol(self) -> CotizacionSol:
+        """Precio actual de SOL en USD: manual (si está activo), Pyth o, si falla, CoinGecko."""
+        ahora = datetime.now(timezone.utc)
+        with self._candado:
+            manual = self._precio_manual
+        if manual is not None and self.precio_manual_habilitado():
+            return CotizacionSol(precio_usd=manual, origen="manual", obtenida_en=ahora)
+        errores = []
+        for origen, consultar in (("pyth", _precio_pyth), ("coingecko", _precio_coingecko)):
+            try:
+                return CotizacionSol(precio_usd=_positivo(consultar()), origen=origen, obtenida_en=ahora)
+            except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError, PrecioNoDisponibleError) as error:
+                errores.append(f"{origen}: {error}")
+        raise PrecioNoDisponibleError("No se pudo obtener el precio de SOL (" + "; ".join(errores) + ")")
+
+    @staticmethod
+    def simular_swap_sol_a_usdc(lamports: int, precio_usd: Decimal) -> int:
+        """Devuelve los micro-USDC que se obtienen por `lamports` al precio dado (redondeo hacia abajo)."""
+        _validar(lamports, precio_usd)
+        usdc = Decimal(lamports) / LAMPORTS_POR_SOL * Decimal(precio_usd)
+        return int((usdc * MICRO_USDC_POR_USDC).to_integral_value(rounding=ROUND_FLOOR))
+
+    @staticmethod
+    def simular_swap_usdc_a_sol(micro_usdc: int, precio_usd: Decimal) -> int:
+        """Devuelve los lamports que se obtienen por `micro_usdc` al precio dado (redondeo hacia abajo)."""
+        _validar(micro_usdc, precio_usd)
+        sol = Decimal(micro_usdc) / MICRO_USDC_POR_USDC / Decimal(precio_usd)
+        return int((sol * LAMPORTS_POR_SOL).to_integral_value(rounding=ROUND_FLOOR))
 
 
-def precio_manual_habilitado() -> bool:
-    return os.environ.get("PERMITIR_PRECIO_MANUAL", "").lower() == "true"
-
-
-def fijar_precio_manual(precio_usd: Optional[Decimal]) -> None:
-    """Fija (o borra con None) el precio de SOL para la demo. Requiere PERMITIR_PRECIO_MANUAL=true."""
-    global _precio_manual
-    if not precio_manual_habilitado():
-        raise PrecioManualDeshabilitadoError("El precio manual está deshabilitado")
-    if precio_usd is not None and Decimal(precio_usd) <= 0:
-        raise ValueError("El precio debe ser mayor a 0")
-    with _candado:
-        _precio_manual = None if precio_usd is None else Decimal(precio_usd)
-
-
-def obtener_precio_sol() -> CotizacionSol:
-    """Precio actual de SOL en USD. Si hay precio manual activo (modo demo), tiene prioridad."""
-    ahora = datetime.now(timezone.utc)
-    with _candado:
-        manual = _precio_manual
-    if manual is not None and precio_manual_habilitado():
-        return CotizacionSol(precio_usd=manual, origen="manual", obtenida_en=ahora)
-    errores = []
-    for origen, consultar in (("pyth", _precio_pyth), ("coingecko", _precio_coingecko)):
-        try:
-            return CotizacionSol(precio_usd=_positivo(consultar()), origen=origen, obtenida_en=ahora)
-        except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError, PrecioNoDisponibleError) as error:
-            errores.append(f"{origen}: {error}")
-    raise PrecioNoDisponibleError("No se pudo obtener el precio de SOL (" + "; ".join(errores) + ")")
+@lru_cache(maxsize=1)
+def obtener_jupiter_adapter() -> JupiterAdapter:
+    """Instancia única: el precio manual de la demo vive en ella."""
+    return JupiterAdapter()
 
 
 def _precio_pyth() -> Decimal:
@@ -110,23 +136,6 @@ def _positivo(precio: Decimal) -> Decimal:
     if precio <= 0:
         raise PrecioNoDisponibleError("precio no positivo")
     return precio
-
-
-# -----------------------------------------------------------------------------
-# Swap simulado (redondeo hacia abajo: nunca se acredita más de lo que hay)
-# -----------------------------------------------------------------------------
-def simular_swap_sol_a_usdc(lamports: int, precio_usd: Decimal) -> int:
-    """Devuelve los micro-USDC que se obtienen por `lamports` al precio dado."""
-    _validar(lamports, precio_usd)
-    usdc = Decimal(lamports) / LAMPORTS_POR_SOL * Decimal(precio_usd)
-    return int((usdc * MICRO_USDC_POR_USDC).to_integral_value(rounding=ROUND_FLOOR))
-
-
-def simular_swap_usdc_a_sol(micro_usdc: int, precio_usd: Decimal) -> int:
-    """Devuelve los lamports que se obtienen por `micro_usdc` al precio dado."""
-    _validar(micro_usdc, precio_usd)
-    sol = Decimal(micro_usdc) / MICRO_USDC_POR_USDC / Decimal(precio_usd)
-    return int((sol * LAMPORTS_POR_SOL).to_integral_value(rounding=ROUND_FLOOR))
 
 
 def _validar(monto: int, precio_usd: Decimal) -> None:

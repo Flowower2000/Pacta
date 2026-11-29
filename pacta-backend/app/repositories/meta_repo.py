@@ -1,6 +1,6 @@
 """Acceso a meta, meta_usuario y auditoria_escudo.
 
-Montos: SOL en lamports, USDC en micro-USDC (enteros).
+Montos: SOL en lamports (monto, abonado, saldo_lamports), USDC en micro-USDC (saldo_usdc).
 """
 
 from datetime import datetime, timezone
@@ -18,7 +18,7 @@ def crear_meta(
     id_creador: str,
     nombre_meta: str,
     tipo: str,
-    monto_objetivo_lamports: int,
+    monto: int,
     fecha_fin: datetime,
     descripcion: Optional[str] = None,
     fecha_inicio: Optional[datetime] = None,
@@ -29,7 +29,7 @@ def crear_meta(
         "nombre_meta": nombre_meta,
         "descripcion": descripcion,
         "tipo": tipo,
-        "monto_objetivo_lamports": monto_objetivo_lamports,
+        "monto": monto,
         "fecha_fin": fecha_fin.isoformat(),
     }
     if fecha_inicio is not None:
@@ -45,7 +45,7 @@ def listar_metas_de_usuario(id_usuario: str) -> list[dict]:
     respuesta = (
         obtener_cliente()
         .table(TABLA_MIEMBROS)
-        .select("estado, aportado_lamports, meta(*)")
+        .select("estado, hora_fecha_ingreso, meta(*)")
         .eq("id_usuario", id_usuario)
         .execute()
     )
