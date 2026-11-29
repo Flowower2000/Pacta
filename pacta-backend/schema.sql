@@ -25,7 +25,7 @@ do $$ begin create type estado_deposito   as enum ('pendiente', 'procesando', 'c
 do $$ begin create type voto_cuorum       as enum ('aprobado', 'abstencion', 'no_voto', 'negativo');         exception when duplicate_object then null; end $$;
 do $$ begin create type activo_resguardo  as enum ('SOL', 'USDC');                                           exception when duplicate_object then null; end $$;
 do $$ begin create type evento_escudo     as enum ('SOL_A_USDC', 'USDC_A_SOL');                              exception when duplicate_object then null; end $$;
-do $$ begin create type origen_precio     as enum ('helius', 'manual');                                      exception when duplicate_object then null; end $$;
+do $$ begin create type origen_precio     as enum ('pyth', 'coingecko', 'manual');                           exception when duplicate_object then null; end $$;
 
 -- -----------------------------------------------------------------------------
 -- usuario: identidad vinculada a una wallet única (Art. 1.1).

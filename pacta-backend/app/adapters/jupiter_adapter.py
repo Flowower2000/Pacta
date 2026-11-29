@@ -1,19 +1,20 @@
-"""Precio de SOL y swap SOL <-> USDC del Escudo.
+"""Precio de SOL y swap SOL <-> USDC del Escudo. No usa Jupiter (no tiene liquidez en devnet).
 
-Jupiter no tiene liquidez en devnet, así que:
-  * el precio real de SOL/USD se lee de Helius (Mainnet, DAS `getAsset` sobre wrapped SOL);
-  * el swap se simula: convierte montos con ese precio y el libro mayor se actualiza
-    con meta_repo.registrar_conversion_escudo;
-  * en modo demo se puede fijar un precio manual para forzar subidas o bajadas.
+  * Precio SOL/USD: oráculo Pyth vía Hermes (HTTP); si falla, CoinGecko como respaldo.
+  * Swap: simulado. Convierte montos con ese precio y el libro mayor se actualiza
+    con meta_repo.registrar_conversion_escudo.
+  * Modo demo: se puede fijar un precio manual para forzar subidas o bajadas.
 
 Variables de entorno:
-    HELIUS_API_KEY           clave de Helius
-    HELIUS_MAINNET_URL       por defecto https://mainnet.helius-rpc.com
+    PYTH_HERMES_URL          por defecto https://hermes.pyth.network
+    PYTH_API_KEY             opcional; se envía como "Authorization: Bearer <clave>"
+    COINGECKO_URL            por defecto https://api.coingecko.com/api/v3
     PERMITIR_PRECIO_MANUAL   "true" para habilitar el precio manual (solo demo; nunca en producción)
 """
 
 import os
 import threading
+import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import ROUND_FLOOR, Decimal
@@ -21,8 +22,10 @@ from typing import Optional
 
 import httpx
 
-WRAPPED_SOL_MINT = "So11111111111111111111111111111111111111112"
-HELIUS_MAINNET_URL = "https://mainnet.helius-rpc.com"
+PYTH_HERMES_URL = "https://hermes.pyth.network"
+PYTH_FEED_SOL_USD = "ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d"
+PYTH_ANTIGUEDAD_MAXIMA_SEGUNDOS = 120
+COINGECKO_URL = "https://api.coingecko.com/api/v3"
 LAMPORTS_POR_SOL = 1_000_000_000
 MICRO_USDC_POR_USDC = 1_000_000
 TIMEOUT_SEGUNDOS = 10.0
@@ -39,7 +42,7 @@ class PrecioManualDeshabilitadoError(Exception):
 @dataclass(frozen=True)
 class CotizacionSol:
     precio_usd: Decimal
-    origen: str  # 'helius' | 'manual' (mismos valores que el enum origen_precio)
+    origen: str  # 'pyth' | 'coingecko' | 'manual' (mismos valores que el enum origen_precio)
     obtenida_en: datetime
 
 
@@ -69,30 +72,44 @@ def obtener_precio_sol() -> CotizacionSol:
         manual = _precio_manual
     if manual is not None and precio_manual_habilitado():
         return CotizacionSol(precio_usd=manual, origen="manual", obtenida_en=ahora)
-    return CotizacionSol(precio_usd=_precio_helius(), origen="helius", obtenida_en=ahora)
+    errores = []
+    for origen, consultar in (("pyth", _precio_pyth), ("coingecko", _precio_coingecko)):
+        try:
+            return CotizacionSol(precio_usd=_positivo(consultar()), origen=origen, obtenida_en=ahora)
+        except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError, PrecioNoDisponibleError) as error:
+            errores.append(f"{origen}: {error}")
+    raise PrecioNoDisponibleError("No se pudo obtener el precio de SOL (" + "; ".join(errores) + ")")
 
 
-def _precio_helius() -> Decimal:
-    clave = os.environ.get("HELIUS_API_KEY")
-    if not clave:
-        raise PrecioNoDisponibleError("Falta HELIUS_API_KEY en el entorno")
-    url = os.environ.get("HELIUS_MAINNET_URL", HELIUS_MAINNET_URL)
-    cuerpo = {
-        "jsonrpc": "2.0",
-        "id": "pacta-precio-sol",
-        "method": "getAsset",
-        "params": {"id": WRAPPED_SOL_MINT, "displayOptions": {"showFungible": True}},
-    }
-    try:
-        respuesta = httpx.post(url, params={"api-key": clave}, json=cuerpo, timeout=TIMEOUT_SEGUNDOS)
-        respuesta.raise_for_status()
-        precio = respuesta.json()["result"]["token_info"]["price_info"]["price_per_token"]
-    except (httpx.HTTPError, KeyError, TypeError, ValueError) as error:
-        raise PrecioNoDisponibleError(f"No se pudo leer el precio de SOL en Helius: {error}") from error
-    precio_decimal = Decimal(str(precio))
-    if precio_decimal <= 0:
-        raise PrecioNoDisponibleError("Helius devolvió un precio no positivo")
-    return precio_decimal
+def _precio_pyth() -> Decimal:
+    url = os.environ.get("PYTH_HERMES_URL", PYTH_HERMES_URL).rstrip("/") + "/v2/updates/price/latest"
+    clave = os.environ.get("PYTH_API_KEY")
+    encabezados = {"Authorization": f"Bearer {clave}"} if clave else {}
+    respuesta = httpx.get(
+        url,
+        params={"ids[]": PYTH_FEED_SOL_USD, "parsed": "true"},
+        headers=encabezados,
+        timeout=TIMEOUT_SEGUNDOS,
+    )
+    respuesta.raise_for_status()
+    precio = respuesta.json()["parsed"][0]["price"]
+    antiguedad = time.time() - int(precio["publish_time"])
+    if antiguedad > PYTH_ANTIGUEDAD_MAXIMA_SEGUNDOS:
+        raise PrecioNoDisponibleError(f"precio de Pyth desactualizado ({int(antiguedad)} s)")
+    return Decimal(precio["price"]).scaleb(int(precio["expo"]))
+
+
+def _precio_coingecko() -> Decimal:
+    url = os.environ.get("COINGECKO_URL", COINGECKO_URL).rstrip("/") + "/simple/price"
+    respuesta = httpx.get(url, params={"ids": "solana", "vs_currencies": "usd"}, timeout=TIMEOUT_SEGUNDOS)
+    respuesta.raise_for_status()
+    return Decimal(str(respuesta.json()["solana"]["usd"]))
+
+
+def _positivo(precio: Decimal) -> Decimal:
+    if precio <= 0:
+        raise PrecioNoDisponibleError("precio no positivo")
+    return precio
 
 
 # -----------------------------------------------------------------------------
