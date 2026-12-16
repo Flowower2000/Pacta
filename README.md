@@ -1,52 +1,78 @@
 # Pactá
 
-Pactá es un MVP para un hackathon: una plataforma de metas de ahorro personales
-y grupales con identidad vinculada a wallets de Solana. El backend Flask valida
-las operaciones y mantiene el libro mayor en Supabase; el frontend actual es una
-interfaz Flask/Jinja con CSS (no es todavía una aplicación React/PWA).
+> **Tu ahorro, tus metas, tu comunidad.**
 
-## Alcance actual del MVP
+**Pactá** es una plataforma de ahorro personal y grupal sobre la red **Solana** que reemplaza la confianza informal por reglas verificables: aportes auditables on-chain, retiros grupales con consenso unánime firmado con wallet y protección automática frente a caídas bruscas de precio.
 
-- Registro con nombre, contraseña, aceptación de términos y prueba de propiedad
-  de wallet mediante firma de un desafío.
-- Inicio y cierre de sesión desde el frontend.
-- Creación y consulta de metas personales y grupales. Los objetivos se ingresan
-  en SOL; el backend los convierte a lamports para guardarlos.
-- Unión a una meta grupal mediante su identificador.
-- Registro de aportes mediante una firma de transacción ya enviada; el backend
-  verifica la transferencia antes de acreditar el ledger.
-- Interfaces y lógica de backend para extracciones, votos y el Escudo, aún sin
-  todas sus pantallas conectadas.
+---
 
-### Reglas de negocio principales
+## El problema
 
-- El registro requiere aceptar los términos y demostrar la propiedad de una
-  wallet Solana con una firma.
-- Las extracciones grupales requieren aprobación unánime y cada voto lleva una
-  firma verificable que se conserva como evidencia de no repudio.
-- Si un miembro abandona una meta grupal, su reembolso se calcula según sus
-  aportes completados y puede aplicarse una comisión del 5%, distribuida entre
-  quienes permanecen. Si abandona el último miembro, la meta se cancela y se
-  devuelve el saldo restante completo, sin comisión.
-- El Escudo está pensado para actuar ante una caída del 10% de SOL respecto del
-  precio de referencia; la conversión a USDC sigue simulada en este MVP.
+Ahorrar en grupo —para un viaje, una compra compartida o un fondo comunitario— suele depender de una sola persona que concentra el dinero, planillas manuales y acuerdos de palabra. Cuando algo sale mal, aparecen tres problemas recurrentes:
 
-Fondos, historial de transacciones y gráficos/precios mostrados en algunas
-secciones del frontend todavía usan datos de demostración. En modo mock, la
-pantalla de meta advierte que no se deben enviar fondos reales. El swap del
-Escudo también es una simulación del MVP.
+- **Falta de trazabilidad:** nadie tiene certeza real de cuánto aportó cada integrante ni del saldo acumulado.
+- **Riesgo de abuso de confianza:** quien custodia el dinero puede retirarlo o gastarlo sin autorización del resto.
+- **Conflictos por salidas anticipadas y volatilidad:** no hay reglas claras si alguien abandona la meta antes de tiempo, y ahorrar en criptomonedas expone el fondo a caídas repentinas del mercado.
 
-## Estructura
+## La solución: qué aporta Pactá
+
+Pactá convierte una meta de ahorro en un acuerdo con reglas ejecutadas por software:
+
+| Pilar | Qué resuelve para el usuario | Cómo funciona en Pactá |
+| --- | --- | --- |
+| **Identidad verificada con wallet** | Evita suplantación y vincula cada cuenta a una dirección real. | Al registrarse, el usuario acepta las Bases y Condiciones y firma un desafío con **Phantom** (sin costo ni transferencia de fondos). |
+| **Ahorro personal y grupal** | Permite organizar objetivos propios o compartidos con monto y fecha límite. | Cada meta define un objetivo en **SOL** (almacenado en lamports) y una fecha de cierre; en metas grupales, otros usuarios se unen con el ID de la meta. |
+| **Libro Mayor auditable** | Elimina dudas sobre aportes duplicados o saldos manuales. | Todos los aportes ingresan a una **Cuenta Maestra** (*Treasury Wallet*) y el backend solo los acredita en **Supabase** tras verificar on-chain su `hash_transaccion` de forma idempotente. |
+| **Gobernanza unánime con no repudio** | Impide que una persona retire fondos grupales por su cuenta. | Toda extracción grupal exige **100% de aprobación** de los miembros activos; cada voto se valida mediante firma criptográfica de su wallet y se guarda como prueba de no repudio. |
+| **Regla justa de abandono** | Permite retirarse sin paralizar al resto del grupo ni incentivar deserción. | Quien abandona una meta grupal recibe sus aportes completados menos una **comisión del 5%**, repartida en partes iguales entre quienes permanecen. Si sale el último integrante, la meta se cancela y recupera el **100% sin comisión**. |
+| **Escudo Anti-Volatilidad (-10%)** | Resguarda el poder de compra del ahorro si cae el mercado. | Al crear la meta se registra un precio de referencia de SOL; un worker monitorea el precio y, ante una caída **≥ 10%**, dispara la conversión de **SOL a USDC** *(simulada en este MVP)*. |
+
+---
+
+## Cómo funciona (sin necesidad de demo)
+
+Ejemplo de uso típico: **cuatro personas ahorran juntas para un viaje en SOL**.
+
+1. **Registro verificable:** cada integrante crea su cuenta, acepta las Bases y Condiciones y firma un mensaje de desafío en Phantom para demostrar la propiedad de su wallet.
+2. **Creación y adhesión:** un integrante crea una meta grupal (por ejemplo, `20 SOL` con fecha límite) y comparte el identificador; los demás se suman desde **Metas compartidas**.
+3. **Aportes auditables:** cada participante envía su aporte en SOL a la Cuenta Maestra y registra el hash de la transacción. Pactá valida en Solana que la transferencia esté confirmada, que tenga como destino la Cuenta Maestra y que no haya sido acreditada antes, y actualiza el saldo en el Libro Mayor.
+4. **Protección durante el ahorro:** mientras la meta está activa, el **Escudo** vigila el precio de SOL respecto al precio de referencia de la meta. Si cae un 10% o más, protege el saldo convirtiéndolo a USDC.
+5. **Retiro con consenso o salida anticipada:**
+   - **Retiro grupal:** se abre una solicitud de extracción; cada miembro activo firma su voto con su wallet y los fondos solo se liberan cuando se alcanza el 100% de aprobación.
+   - **Abandono individual:** si alguien decide salir antes, su membresía pasa a `salio`, el quórum del grupo se recalcula automáticamente y se liquida su reembolso aplicando la regla del 5%.
+
+---
+
+## Estado actual del MVP
+
+Este repositorio corresponde al MVP desarrollado para hackathon. La tabla resume qué funciona de punta a punta hoy y qué partes están simuladas o pendientes de conectar en la interfaz:
+
+| Capacidad | Estado actual |
+| --- | --- |
+| Registro con verificación de wallet (Phantom) y login | **Implementado** (Frontend Flask/Jinja + Backend Flask + Supabase) |
+| Creación, consulta y unión a metas personales y grupales | **Implementado** (Frontend + Backend + Supabase) |
+| Verificación e idempotencia de aportes por `hash_transaccion` | **Implementado** en Backend y conectado en Frontend (en modo mock no requiere fondos reales; en modo real el usuario envía la tx y presenta el hash) |
+| Gobernanza grupal (extracciones, votos firmados con no repudio, abandono con regla del 5%) | **Implementado** en Backend con pruebas unitarias; flujo completo en interfaz pendiente |
+| Escudo Anti-Volatilidad (-10% SOL → USDC) | **Lógica, worker y registro implementados** en Backend; el swap a USDC está **simulado** en este MVP |
+| Fondos, historial de transacciones y gráficos de mercado | **Datos demostrativos** en Frontend |
+
+> En modo mock (`USE_MOCK_SOLANA=true`), la pantalla de meta advierte que **no se deben enviar fondos reales**. El frontend actual es una aplicación Flask/Jinja con CSS (no es todavía una aplicación React/PWA).
+
+---
+
+## Arquitectura y estructura
+
+El backend sigue una arquitectura en capas (`routes` → `services` → `repositories` / `adapters`) sobre **Python / Flask**, **Supabase (PostgreSQL)** y **Solana**.
 
 ```text
 .
 ├── pacta-backend/
 │   ├── app/
 │   │   ├── routes/       # Endpoints JSON de Flask
-│   │   ├── services/     # Reglas de negocio
-│   │   ├── repositories/ # Acceso a Supabase/PostgreSQL
-│   │   ├── adapters/     # Solana, precios y servicios externos
-│   │   └── workers/      # Tareas periódicas del Escudo
+│   │   ├── services/     # Reglas de negocio (metas, pagos, gobernanza, escudo)
+│   │   ├── repositories/ # Acceso a Supabase/PostgreSQL (Libro Mayor)
+│   │   ├── adapters/     # Solana RPC, verificación de firmas y precios
+│   │   └── workers/      # Monitoreo periódico del Escudo (-10%)
 │   ├── supabase/
 │   │   └── migrations/
 │   ├── tests/
@@ -63,6 +89,8 @@ Escudo también es una simulación del MVP.
 
 La arquitectura y las reglas de negocio detalladas están en
 [pacta-backend/agents.md](pacta-backend/agents.md).
+
+---
 
 ## Requisitos
 
