@@ -51,8 +51,8 @@
             <span class="stat-titulo">Precio de SOL</span>
             <div class="icono-caja">◈</div>
         </div>
-        <strong>${{ solana.precio }}</strong>
-        <span class="positivo">+{{ solana.cambio_24h }}% (24 h)</span>
+        <strong>${{ "%.2f"|format(solana.precio) }}</strong>
+        <span class="{{ 'positivo' if solana.cambio_24h >= 0 else 'negativo' }}">{{ "+" if solana.cambio_24h >= 0 else "" }}{{ "%.2f"|format(solana.cambio_24h) }}% (24 h)</span>
     </div>
 </div>
 

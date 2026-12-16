@@ -9,7 +9,7 @@
             <div>
                 <div class="par-titulo">
                     <h3>SOL / USDT · Detalle de Alzas y Bajas</h3>
-                    <span class="tag-timeframe">1H · Simulado</span>
+                    <span class="tag-timeframe">1H · {{ 'Binance' if fuente_mercado == 'binance' else 'Simulado' }}</span>
                 </div>
                 <p class="sub-velas">
                     Máximo: <strong>${{ "%.2f"|format(max_p - 1) }}</strong> · 

@@ -11,7 +11,7 @@ class AppFactoryTests(unittest.TestCase):
     def test_registers_all_api_blueprints(self):
         self.assertEqual(
             set(self.app.blueprints),
-            {"auth", "metas", "pagos", "extracciones"},
+            {"auth", "metas", "pagos", "extracciones", "mercado"},
         )
 
     def test_health_endpoint_returns_success(self):

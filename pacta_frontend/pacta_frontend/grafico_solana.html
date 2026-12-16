@@ -1,17 +1,34 @@
 {% if historial_sol %}
+{% set precios = historial_sol | map(attribute='precio') | list %}
+{% set max_h = precios | max %}
+{% set min_h = precios | min %}
+{% set rango_h = (max_h - min_h) if (max_h - min_h) > 0 else 1 %}
+{% set cantidad = historial_sol | length %}
+{% set paso_x = (640 / (cantidad - 1)) if cantidad > 1 else 0 %}
+{% set ns = namespace(puntos=[]) %}
+{% for punto in historial_sol %}
+    {% set x = (30 + (loop.index0 * paso_x)) | round(1) %}
+    {% set y = (185 - (((punto.precio - min_h) / rango_h) * 145)) | round(1) %}
+    {% set ns.puntos = ns.puntos + [(x, y)] %}
+{% endfor %}
+{% set lista_puntos = ns.puntos | map('join', ',') | join(' ') %}
 <section class="panel-grafico">
     <div class="grafico-info">
         <h2>Mercado de Solana</h2>
-        <p class="texto-gris">Evolución simulada del precio de SOL</p>
-        
+        <p class="texto-gris">
+            {% if fuente_mercado == 'binance' %}Evolución semanal real de SOL/USDT (Binance){% else %}Evolución simulada del precio de SOL{% endif %}
+        </p>
+
         <div class="precio-destacado">
             <span>Precio actual</span>
-            <h3>$185.42</h3>
-            <small class="positivo">+5.28% (24 h)</small>
+            <h3>${{ "%.2f"|format(solana.precio) }}</h3>
+            <small class="{{ 'positivo' if solana.cambio_24h >= 0 else 'negativo' }}">
+                {{ "+" if solana.cambio_24h >= 0 else "" }}{{ "%.2f"|format(solana.cambio_24h) }}% (24 h)
+            </small>
         </div>
     </div>
 
-    <!-- GRAFICO SVG LIMPIO Y LIGERO -->
+    <!-- GRAFICO SVG DINAMICO -->
     <div class="contenedor-svg">
         <svg viewBox="0 0 700 220" class="linea-sol">
             <defs>
@@ -24,16 +41,15 @@
             <line x1="0" y1="40" x2="700" y2="40" class="guia"/>
             <line x1="0" y1="100" x2="700" y2="100" class="guia"/>
             <line x1="0" y1="160" x2="700" y2="160" class="guia"/>
-            
+
             <!-- AREA Y LINEA MORADA -->
-            <polygon points="30,170 135,140 240,195 345,105 450,75 555,125 670,30 670,200 30,200" fill="url(#degradadoMorado)"/>
-            <polyline points="30,170 135,140 240,195 345,105 450,75 555,125 670,30" fill="none" stroke="#8b5cf6" stroke-width="3"/>
-            
+            <polygon points="{{ lista_puntos }} {{ ns.puntos[-1][0] }},200 {{ ns.puntos[0][0] }},200" fill="url(#degradadoMorado)"/>
+            <polyline points="{{ lista_puntos }}" fill="none" stroke="#8b5cf6" stroke-width="3"/>
+
             <!-- PUNTOS -->
-            <circle cx="30" cy="170" r="4"/><circle cx="135" cy="140" r="4"/>
-            <circle cx="240" cy="195" r="4"/><circle cx="345" cy="105" r="4"/>
-            <circle cx="450" cy="75" r="4"/><circle cx="555" cy="125" r="4"/>
-            <circle cx="670" cy="30" r="4"/>
+            {% for x, y in ns.puntos %}
+            <circle cx="{{ x }}" cy="{{ y }}" r="4"/>
+            {% endfor %}
         </svg>
         <div class="dias-eje">
             {% for punto in historial_sol %}

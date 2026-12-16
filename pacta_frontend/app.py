@@ -154,6 +154,24 @@ def _metas_del_usuario():
     ]
 
 
+def _mercado_solana():
+    body, status = _backend_request("/api/mercado/solana")
+    data = body.get("data") if isinstance(body, dict) else None
+    if 200 <= status < 300 and isinstance(data, dict) and isinstance(data.get("solana"), dict):
+        return {
+            "fuente": data.get("fuente", "binance"),
+            "solana": data["solana"],
+            "historial_precios": data.get("historial_precios") or [],
+            "velas_solana": data.get("velas_solana") or [],
+        }
+    return {
+        "fuente": "simulado",
+        "solana": datos.mercado["solana"],
+        "historial_precios": datos.historial_precios,
+        "velas_solana": datos.velas_solana,
+    }
+
+
 @app.get("/")
 def index():
     if session.get("usuario"):
@@ -199,13 +217,15 @@ def cerrar_sesion():
 @_requiere_sesion
 def resumen_cliente():
     metas = _metas_del_usuario()
+    mercado_sol = _mercado_solana()
     return render_template(
         "resumen.html",
         pagina_activa="resumen",
         metas=metas,
         transacciones=datos.transacciones,
-        solana=datos.mercado["solana"],
-        historial_sol=datos.historial_precios,
+        solana=mercado_sol["solana"],
+        historial_sol=mercado_sol["historial_precios"],
+        fuente_mercado=mercado_sol["fuente"],
     )
 
 
@@ -287,12 +307,14 @@ def transacciones_cliente():
 @app.get("/cliente/solana")
 @_requiere_sesion
 def solana_cliente():
+    mercado_sol = _mercado_solana()
     return render_template(
         "solana.html",
         pagina_activa="solana",
-        solana=datos.mercado["solana"],
-        historial_sol=datos.historial_precios,
-        velas_solana=datos.velas_solana,
+        solana=mercado_sol["solana"],
+        historial_sol=mercado_sol["historial_precios"],
+        velas_solana=mercado_sol["velas_solana"],
+        fuente_mercado=mercado_sol["fuente"],
     )
 
 

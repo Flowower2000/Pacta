@@ -200,6 +200,53 @@ class FrontendApiIntegrationTests(unittest.TestCase):
         self.assertEqual(response.status_code, 302)
         self.assertTrue(response.headers["Location"].endswith("/"))
 
+    def test_solana_page_renders_live_binance_market_data(self):
+        market_response = {
+            "ok": True,
+            "data": {
+                "fuente": "binance",
+                "solana": {
+                    "nombre": "Solana",
+                    "simbolo": "SOL",
+                    "precio": 154.32,
+                    "cambio_24h": -1.45,
+                    "maximo_24h": 160.0,
+                    "minimo_24h": 150.0,
+                    "volumen_24h": 512_000_000.0,
+                },
+                "historial_precios": [
+                    {"dia": "Lun", "precio": 151.0},
+                    {"dia": "Mar", "precio": 154.32},
+                ],
+                "velas_solana": [
+                    {
+                        "hora": "12:00",
+                        "apertura": 152.0,
+                        "cierre": 154.32,
+                        "maximo": 155.0,
+                        "minimo": 151.5,
+                        "tipo": "alza",
+                        "vol": 900.0,
+                    }
+                ],
+            },
+            "error": None,
+        }
+        with self.client.session_transaction() as browser_session:
+            browser_session["usuario"] = {
+                "id_usuario": "user-1",
+                "nombre_usuario": "PactaUser",
+                "wallet": "wallet-public",
+            }
+
+        with patch.object(frontend, "_backend_request", return_value=(market_response, 200)):
+            response = self.client.get("/cliente/solana")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"154.32", response.data)
+        self.assertIn(b"-1.45%", response.data)
+        self.assertIn(b"Binance", response.data)
+
 
 if __name__ == "__main__":
     unittest.main()

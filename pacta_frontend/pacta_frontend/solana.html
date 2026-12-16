@@ -11,24 +11,28 @@
 {% endblock %}
 
 {% block contenido %}
-    <!-- INIDICADORES PRINCIPALES DE MERCADO -->
+    <!-- INDICADORES PRINCIPALES DE MERCADO -->
     <section class="metricas-solana">
         <article class="tarjeta-mercado">
-            <span>Capitalización de mercado</span>
-            <strong>${{ "%.2f"|format(solana.capitalizacion / 1000000000) }} B</strong>
-            <small>Valor total en circulación</small>
+            <span>Máximo en 24 horas</span>
+            <strong>${{ "%.2f"|format(solana.maximo_24h) }}</strong>
+            <small>Precio más alto de las últimas 24 h</small>
         </article>
 
         <article class="tarjeta-mercado">
             <span>Volumen en 24 horas</span>
+            {% if solana.volumen_24h >= 1000000000 %}
             <strong>${{ "%.2f"|format(solana.volumen_24h / 1000000000) }} B</strong>
-            <small>Actividad reciente del mercado</small>
+            {% else %}
+            <strong>${{ "%.2f"|format(solana.volumen_24h / 1000000) }} M</strong>
+            {% endif %}
+            <small>Volumen operado en SOL/USDT</small>
         </article>
 
         <article class="tarjeta-mercado">
-            <span>Oferta circulante</span>
-            <strong>{{ "%.0f"|format(solana.oferta_circulante / 1000000) }} M <small>SOL</small></strong>
-            <small>Tokens disponibles</small>
+            <span>Mínimo en 24 horas</span>
+            <strong>${{ "%.2f"|format(solana.minimo_24h) }}</strong>
+            <small>Precio más bajo de las últimas 24 h</small>
         </article>
     </section>
 
@@ -43,11 +47,13 @@
         <div>
             <h3>Referencia para fondos colectivos</h3>
             <p>
-                Con la cotización simulada actual de <strong>${{ solana.precio }} USD</strong> por SOL, 
-                un fondo de <strong>$1,000 USD</strong> equivale aproximadamente a 
+                Con la cotización {% if fuente_mercado == 'binance' %}en tiempo real de Binance{% else %}simulada actual{% endif %} de <strong>${{ "%.2f"|format(solana.precio) }} USD</strong> por SOL,
+                un fondo de <strong>$1,000 USD</strong> equivale aproximadamente a
                 <strong class="texto-morado">{{ "%.2f"|format(1000 / solana.precio) }} SOL</strong>.
             </p>
         </div>
-        <span class="tag-red">Red: Solana Mainnet (Demo)</span>
+        <span class="tag-red">
+            {% if fuente_mercado == 'binance' %}Fuente: Binance (SOL/USDT){% else %}Fuente: Simulado (respaldo){% endif %}
+        </span>
     </section>
 {% endblock %}

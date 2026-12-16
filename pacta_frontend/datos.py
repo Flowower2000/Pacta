@@ -7,6 +7,8 @@ mercado = {
         "simbolo": "SOL",
         "precio": 185.42,
         "cambio_24h": 5.28,
+        "maximo_24h": 187.20,
+        "minimo_24h": 169.00,
         "capitalizacion": 87500000000,
         "volumen_24h": 3250000000,
         "oferta_circulante": 472000000
